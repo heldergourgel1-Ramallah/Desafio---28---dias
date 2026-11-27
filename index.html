@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Desafio 28 Dias</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #101312; color: #eef3f0; font-family: system-ui, sans-serif; }
+  main { max-width: 420px; margin: 0 auto; padding: 24px 16px; }
+  h1 { margin: 0 0 4px; }
+  p { color: #a9b5ae; }
+  input, button { width: 100%; padding: 14px; margin-top: 10px; border-radius: 10px; font-size: 16px; }
+  input { background: #1b201e; color: inherit; border: 1px solid #333c37; }
+  button { background: #3ecf8e; color: #06150e; border: 0; font-weight: 700; }
+  button.sec { background: transparent; color: #a9b5ae; border: 1px solid #333c37; }
+  button:disabled { opacity: .5; }
+  #grelha { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin: 16px 0; }
+  .dia { aspect-ratio: 1; display: grid; place-items: center; border-radius: 8px; background: #1b201e; }
+  .feito { background: #3ecf8e; color: #06150e; font-weight: 700; }
+  .falha { background: #7d2f2f; }
+  .hoje { outline: 2px solid #fff; }
+  #msg { color: #ffd27a; min-height: 24px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Desafio 28 Dias</h1>
+  <p>45 minutos por dia. Máximo de 2 falhas.</p>
+
+  <form id="entrada" hidden>
+    <input id="email" type="email" placeholder="Email" autocomplete="email" required>
+    <input id="senha" type="password" placeholder="Senha da app (mínimo 6)" minlength="6" required>
+    <button type="submit">Entrar</button>
+    <button type="button" class="sec" id="criar">Criar conta</button>
+  </form>
+
+  <section id="painel" hidden>
+    <h2 id="titulo"></h2>
+    <p id="resumo"></p>
+    <div id="grelha"></div>
+    <button id="marcar"></button>
+    <button class="sec" id="recomecar">Recomeçar desafio</button>
+    <button class="sec" id="sair">Sair</button>
+  </section>
+
+  <p id="msg" role="status"></p>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+const URL_PROJETO = "https://unfpogmfflbsoajpjsex.supabase.co";
+const CHAVE = "sb_publishable_A0xCydYjSfNZTyXlsX-YUQ_ZnjiMzbK";
+
+const $ = id => document.getElementById(id);
+const msg = texto => $("msg").textContent = texto;
+
+if (!window.supabase) msg("Sem ligação. Verifica a internet e recarrega a página.");
+const db = window.supabase.createClient(URL_PROJETO, CHAVE);
+
+let utilizador, hoje, feitos;
+
+// Data local no formato AAAA-MM-DD
+function dataHoje() {
+  const d = new Date();
+  const dois = n => String(n).padStart(2, "0");
+  return d.getFullYear() + "-" + dois(d.getMonth() + 1) + "-" + dois(d.getDate());
+}
+
+function numeroDoDia(inicio) {
+  return Math.round((Date.parse(dataHoje()) - Date.parse(inicio)) / 86400000) + 1;
+}
+
+function verificar(error) {
+  if (error) throw error;
+}
+
+// Evita toques repetidos e mostra os erros
+async function executar(acao) {
+  const botoes = document.querySelectorAll("button");
+  botoes.forEach(b => b.disabled = true);
+  msg("A processar...");
+  try {
+    await acao();
+    if ($("msg").textContent === "A processar...") msg("");
+  } catch (e) {
+    msg("Erro: " + e.message);
+  } finally {
+    botoes.forEach(b => b.disabled = false);
+    if (feitos && hoje > 28) $("marcar").disabled = true;
+    if (feitos && falhas() > 2) $("marcar").disabled = true;
+  }
+}
+
+function falhas() {
+  let total = 0;
+  for (let d = 1; d < Math.min(hoje, 29); d++) if (!feitos.has(d)) total++;
+  return total;
+}
+
+async function abrir() {
+  const { data, error } = await db.auth.getSession();
+  verificar(error);
+  utilizador = data.session?.user;
+  $("entrada").hidden = !!utilizador;
+  $("painel").hidden = true;
+  if (!utilizador) { feitos = null; return; }
+
+  // Na primeira entrada, guarda a data de início
+  if (!utilizador.user_metadata.inicio) {
+    const r = await db.auth.updateUser({ data: { inicio: dataHoje() } });
+    verificar(r.error);
+    utilizador = r.data.user;
+  }
+  hoje = numeroDoDia(utilizador.user_metadata.inicio);
+
+  const r = await db.from("checkins").select("day");
+  verificar(r.error);
+  feitos = new Set(r.data.map(x => x.day));
+  desenhar();
+}
+
+function desenhar() {
+  const perdidas = falhas();
+  const fim = hoje > 28 || (hoje === 28 && feitos.has(28));
+
+  $("titulo").textContent =
+    perdidas > 2 ? "Passaste as 2 falhas" :
+    fim ? "Desafio concluído! 🎉" : "Dia " + hoje + " de 28";
+  $("resumo").textContent = "Cumpridos: " + feitos.size + " · Falhas: " + perdidas;
+
+  $("grelha").innerHTML = "";
+  for (let d = 1; d <= 28; d++) {
+    const caixa = document.createElement("div");
+    caixa.className = "dia" +
+      (feitos.has(d) ? " feito" : d < hoje ? " falha" : "") +
+      (d === hoje ? " hoje" : "");
+    caixa.textContent = d;
+    $("grelha").appendChild(caixa);
+  }
+
+  $("marcar").textContent = feitos.has(hoje) ? "Desmarcar hoje" : "Cumpri os 45 minutos hoje";
+  $("marcar").hidden = hoje > 28;
+  $("marcar").disabled = perdidas > 2;
+  $("painel").hidden = false;
+}
+
+$("entrada").addEventListener("submit", e => {
+  e.preventDefault();
+  executar(async () => {
+    const { error } = await db.auth.signInWithPassword({
+      email: $("email").value.trim(), password: $("senha").value
+    });
+    verificar(error);
+    await abrir();
+  });
+});
+
+$("criar").onclick = () => {
+  if (!$("entrada").reportValidity()) return;
+  executar(async () => {
+    const { data, error } = await db.auth.signUp({
+      email: $("email").value.trim(), password: $("senha").value
+    });
+    verificar(error);
+    if (data.session) await abrir();
+    else msg("Conta criada. Confirma o email e depois toca em Entrar.");
+  });
+};
+
+$("marcar").onclick = () => executar(async () => {
+  // Se a página ficou aberta de um dia para o outro, atualiza primeiro
+  if (numeroDoDia(utilizador.user_metadata.inicio) !== hoje) {
+    await abrir();
+    msg("O dia mudou. Toca outra vez para marcar.");
+    return;
+  }
+  const r = feitos.has(hoje)
+    ? await db.from("checkins").delete().eq("user_id", utilizador.id).eq("day", hoje)
+    : await db.from("checkins").insert({ day: hoje });
+  verificar(r.error);
+  await abrir();
+});
+
+$("recomecar").onclick = () => {
+  if (!confirm("Apagar o progresso e começar no Dia 1?")) return;
+  executar(async () => {
+    const r = await db.from("checkins").delete().eq("user_id", utilizador.id);
+    verificar(r.error);
+    const u = await db.auth.updateUser({ data: { inicio: dataHoje() } });
+    verificar(u.error);
+    await abrir();
+  });
+};
+
+$("sair").onclick = () => executar(async () => {
+  const { error } = await db.auth.signOut();
+  verificar(error);
+  await abrir();
+});
+
+executar(abrir);
+</script>
+</body>
+  </html>
